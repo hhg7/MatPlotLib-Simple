@@ -24,7 +24,9 @@
 # root's Makefile and blib exactly as they were.  The test suite also writes
 # fixed names into File::Spec->tmpdir (t/01.all.tests.t's dies_ok.svg and
 # outfile(), among others), so each child gets its own TMPDIR inside its tree as
-# well.  --syntax only reads the tree, so its children all run in the root.
+# well.  --syntax only reads the tree, so its children all run in the root,
+# unless --deps is given: `cpanm --installdeps .` runs Makefile.PL, which writes
+# a Makefile and MYMETA, so then they get private trees too.
 # The fork/throttle/reap loop is the one in ~/Scripts/stats/test.all.perls.pl.
 #
 # -P 1 is the old behaviour: one perl at a time, in the distribution root,
@@ -132,8 +134,9 @@ installed under $PERLBREW_ROOT: those built with quadmath first, then the rest,
 each oldest first.
 
 options:
-  -p, --perl VERSION   only this perl (repeatable); accepts "5.10.1" or
-                       "perl-5.10.1".  default: every installed perl
+  -p, --perl VERSION   only this perl (repeatable); accepts "5.10.1",
+                       "perl-5.10.1" or an exact directory name such as
+                       "5.44.0-quadmath".  default: every installed perl
   -c, --syntax         compile lib/*.pm and t/*.t only (perl -c); skips
                        Makefile.PL/make/make test.  Fast, and the one mode
                        that still says something useful when a perl is
@@ -144,7 +147,8 @@ options:
       --install        "make install" after a clean test run (default: no,
                        so this does not scatter the module across perls)
       --no-clean       skip "make clean" before each version
-      --deps           cpanm any missing PREREQ_PM for that perl first
+      --deps           cpanm --installdeps . for that perl first, which installs
+                       any prerequisite that is missing or below its minimum
       --no-minver      skip the Perl::MinimumVersion advisory pass
       --stop-on-fail   abort at the first version that fails (with -P: launch
                        no more perls; the running ones finish)
@@ -192,11 +196,21 @@ sub vkey {
 
 my @targets = @installed;
 if (@only) {
-	my @want = map { my $x = $_; $x =~ s/^(?!perl-)/perl-/; $x } map { split /,/ } @only;
 	my %have = map { $_ => 1 } @installed;
-	my @missing = grep { !$have{$_} } @want;
+	my (@want, @missing);
+	for my $arg (map { split /,/ } @only) {
+		# an exact directory name wins, so a build installed with no perl-
+		# prefix, such as "5.44.0-quadmath", is selectable; prefixing every
+		# name with perl- made those unreachable.
+		my ($match) = grep { $have{$_} } $arg, "perl-$arg";
+		if (defined $match) { push @want, $match }
+		else                { push @missing, $arg }
+	}
 	die "$0: not installed under perlbrew: @missing\n(installed: @installed)\n" if @missing;
-	@targets = sort { vkey($a) cmp vkey($b) } @want;
+	# a perl named twice would run twice under one $stamp, into one log and,
+	# with -P, one private tree
+	my %seen;
+	@targets = sort { vkey($a) cmp vkey($b) } grep { !$seen{$_}++ } @want;
 }
 die "$0: no perls found in $perls_dir\n" unless @targets;
 
@@ -220,10 +234,14 @@ my $makefile_pl = do {
 	<$fh>;
 };
 
-my @prereqs = do {
-	my %seen;
-	my ($block) = $makefile_pl =~ /"PREREQ_PM"\s*=>\s*\{(.*?)\}/s;
-	defined $block ? (grep { !$seen{$_}++ } ($block =~ /"([\w:]+)"\s*=>/g)) : ();
+# Module => minimum version, from CONFIGURE_REQUIRES, for --deps.  cpanm learns
+# a directory's configure prerequisites from its META, and the root has none, so
+# it runs Makefile.PL blind; "use ExtUtils::MakeMaker 6.58" there dies on a
+# fresh 5.10.1, whose core EUMM is 6.55_02, and cpanm then reports
+# "Configuring ... N/A" and installs nothing.  These go in first, by name.
+my %configure_requires = do {
+	my ($block) = $makefile_pl =~ /"CONFIGURE_REQUIRES"\s*=>\s*\{(.*?)\}/s;
+	defined $block ? ($block =~ /"([\w:]+)"\s*=>\s*"?([\d._]*)"?/g) : ();
 };
 my ($min_perl) = $makefile_pl =~ /"MIN_PERL_VERSION"\s*=>\s*"([\d._]+)"/;
 my ($dist_ver) = $makefile_pl =~ /"VERSION"\s*=>\s*"([\d._]+)"/;
@@ -475,18 +493,27 @@ sub build_one {
 	$r{reported} = $vc == 0 && @$vout ? do { my $s = $vout->[0]; chomp $s; $s } : '?';
 
 	my @steps;
-	if ($deps && @prereqs) {
-		my @missing;
-		for my $mod (@prereqs) {
-			my ($c) = run_cmd([$perl, "-M$mod", '-e', '1'], $logfh);
-			push @missing, $mod if $c != 0;
+	# cpanm reads the prerequisites from the MYMETA that Makefile.PL writes,
+	# rather than from a scrape of Makefile.PL, as ~/Scripts/stats does since
+	# 2026-11-20.  The scrape this replaces read PREREQ_PM alone, so
+	# Test::Exception (TEST_REQUIRES) was never installed, and checked each
+	# module with -MModule, which ignores the minimum version, so a fresh 5.10
+	# (core Scalar::Util 1.21) passed it against PREREQ_PM's 1.22.  --notest
+	# skips the prerequisites' own test suites, not the test phase of the root
+	# target: cpanm 1.7049 sets want_phases to build, test and runtime for an
+	# --installdeps root, so TEST_REQUIRES still installs.
+	if ($deps) {
+		my $cpanm = -x File::Spec->catfile($bin, 'cpanm')
+		          ? File::Spec->catfile($bin, 'cpanm')
+		          : File::Spec->catfile($PERLBREW_ROOT, 'bin', 'cpanm');
+		my @configure;
+		for my $mod (sort keys %configure_requires) {
+			my $ver = $configure_requires{$mod} || 0;
+			my ($c) = run_cmd([$perl, '-e', "use $mod $ver ()"], $logfh);
+			push @configure, $ver ? "$mod~$ver" : $mod if $c != 0;
 		}
-		if (@missing) {
-			my $cpanm = -x File::Spec->catfile($bin, 'cpanm')
-			          ? File::Spec->catfile($bin, 'cpanm')
-			          : File::Spec->catfile($PERLBREW_ROOT, 'bin', 'cpanm');
-			push @steps, ['deps', [$perl, $cpanm, '--notest', @missing]];
-		}
+		push @steps, ['configure deps', [$perl, $cpanm, '--notest', @configure]] if @configure;
+		push @steps, ['deps', [$perl, $cpanm, '--notest', '--installdeps', '.']];
 	}
 
 	# Compile first, always: a syntax error that only this perl rejects is the
@@ -634,8 +661,8 @@ sub run_serial {
 }
 
 # Fork up to $par children, each in its own copy of the tree (or, for
-# --syntax, in the root, which perl -c only reads), reaping them as they finish
-# and starting the next perl in the freed slot.
+# --syntax without --deps, in the root, which perl -c only reads), reaping them
+# as they finish and starting the next perl in the freed slot.
 sub run_parallel {
 	my @order = @_;
 	my @queue = @order;
@@ -690,7 +717,10 @@ sub run_parallel {
 			my $result  = File::Spec->catfile($log_dir, "$version.$stamp.result");
 			my $log     = File::Spec->catfile($log_dir, "$version.$stamp.log");
 			my ($work, $tmpdir);   # both undef = run in the root, with the caller's TMPDIR
-			unless ($syntax) {
+			# --deps writes into the tree (cpanm runs Makefile.PL there), and
+			# several perls doing that in the root at once would race on one
+			# Makefile and MYMETA, so --syntax --deps gets private trees too.
+			if (!$syntax || $deps) {
 				$work   = File::Spec->catdir($work_root, "$version.$stamp");
 				$tmpdir = File::Spec->catdir($work, '.tmp');
 				rmtree($work) if -d $work;

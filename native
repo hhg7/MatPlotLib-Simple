@@ -1,0 +1,22 @@
+# /home/con/Scripts/MatPlotLib-Simple/-e called using "plt" in /tmp/claude-1000/-home-con-Scripts-MatPlotLib-Simple/3575401e-4b66-4d82-80f8-6563a584f89e/scratchpad/head/lib/Matplotlib/Simple.pm version 0.3345 with Perl 5.44.0
+reset session
+set encoding utf8
+set terminal pngcairo size 640,480 noenhanced
+set output "x.png"
+reset
+$d0 << EOD
+1 1
+1 1
+EOD
+set encoding utf8
+set palette rgbformulae 7,5,15
+set palette maxcolors 0
+unset logscale cb
+set cbrange [1:1]
+set colorbox
+set xrange [-0.5:1.5]
+set yrange [1.5:-0.5]
+unset key
+plot $d0 matrix using 1:2:3 with image notitle
+unset output
+print sprintf("Matplotlib::Simple gnuplot %.1f.%s", GPVAL_VERSION, GPVAL_PATCHLEVEL)

@@ -34,7 +34,7 @@ package Matplotlib::Simple::Ggplot2;
 # with grid's own layouts, not patchwork or cowplot, which ggplot2 does not
 # depend on.
 require 5.010;
-our $VERSION = 0.3345;
+our $VERSION = 0.3348;
 use Scalar::Util 'looks_like_number';
 use List::Util qw(max min sum);
 BEGIN { require Matplotlib::Simple }
@@ -44,7 +44,7 @@ BEGIN {
 	 cb_limits check_key_order check_numbers check_scatter_lengths check_scatter_values
 	 check_wide_runs color_hex colormap_colors creator_note decoded_text double_literal finite_values
 	 is_finite is_nan linspace logscale_axes logspace nonfinite_name plain_text program_from_env
-	 run_script script_handle svg_creator_metadata table_cells);
+	 run_script script_handle tell_caller svg_creator_metadata table_cells);
 }
 # The plot types drawn, each with the keywords of Matplotlib::Simple's %opt that are
 # read for it. hexbin is not here because geom_hex needs the hexbin package,
@@ -1917,9 +1917,15 @@ sub render {
 	say {$fh} '})';
 	if ( $args->{execute} ) {
 		$fh->flush;
-		run_script( [ program_from_env('MATPLOTLIB_SIMPLE_RSCRIPT') // 'Rscript', $fh->filename ] );
+		# What the script wrote to STDERR as it ran and succeeded, as the
+		# matplotlib engine prints it: R's warnings and ggplot2's messages, the
+		# only word that a figure was written but is not what was asked for, such
+		# as "log-10 transformation introduced infinite values". It was dropped
+		# until 0.3346.
+		my $stderr = run_script( [ program_from_env('MATPLOTLIB_SIMPLE_RSCRIPT') // 'Rscript', $fh->filename ] );
+		print STDERR $stderr if ( defined $stderr ) && ( length $stderr );
 	}
-	say 'will write ' . "\e[36;103m$args->{output_file}\e[0m";
+	tell_caller( 'will write ', $args->{output_file} );
 	return $fh->filename;
 }
 1;

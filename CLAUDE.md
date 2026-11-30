@@ -50,13 +50,26 @@ key and output path goes through it:
   it for data, and for the output filename, which already goes through it.
 - gnuplot: `gp_str`. Data goes into datablocks of numbers only; text reaches
   the script through `gp_str` in tics and label commands, under `noenhanced`
-  so that `@ & ^ _ {` read as written.
+  so that `@ & ^ _ {` read as written. **Single quotes only, never double**:
+  gnuplot runs a backquoted command anywhere on its command line except
+  inside a single-quoted string, so until 0.3347 a data key named
+  `` `rm -rf ~` `` ran as gnuplot read the script. `gp_str` doubles an
+  apostrophe and joins a newline or tab on as `."\n".`; never write user
+  text into a gnuplot string any other way. Comments and datablock lines are
+  not substituted (checked with gnuplot 6.0).
 - ggplot2: `r_str`, which writes every non-ASCII character as `\u{...}` so that
   the script is pure ASCII and Rscript reads it the same in any native
   encoding, as it must on Windows. `svg()`, `png()` and `cairo_pdf()` read a
   `%` in the file name as a format, so the output path has its `%`s doubled.
   The data are R literals: the engine depends on ggplot2 and base R alone,
   not jsonlite or base64enc.
+
+**Nothing goes to STDOUT but what the generated script prints.** A caller's
+STDOUT may be data -- a pipe, a CGI page. plt's own notes ("temp file is",
+"will write") go to STDERR through `tell_caller`, and Data::Printer is set to
+`output => 'STDERR'`. Until 0.3347 all three went to STDOUT. A test that draws
+many figures silences `tell_caller`, as `t/01` and `t/03` do, rather than let
+a harness show a pair of notes for every figure.
 
 **Assume `/` and `\` are both path separators, and that a path may contain
 spaces.** `%TEMP%` on the smoker is `C:\Users\smoker\AppData\Local\Temp`.
@@ -116,6 +129,22 @@ a venv or `module load` provides a newer one. The tests that drive the search
 and R are found the same way, through `program_from_env`:
 `$ENV{MATPLOTLIB_SIMPLE_GNUPLOT}` or `gnuplot`, `$ENV{MATPLOTLIB_SIMPLE_RSCRIPT}` or `Rscript`,
 with no search on Windows.
+
+**A test that replaces `run_script` so that it runs without Python also sets
+`$Matplotlib::Simple::Matplotlib::python_command`**, to an interpreter the
+stand-in never runs, such as `[$^X]`. The matplotlib engine's `render` asks
+`python_command()` for an interpreter before it calls `run_script`, and dies
+if there is none. On unix that is `python3`, unsearched, so the omission
+passes here and fails only on Windows: 0.3347's `t/23` died after its 108th
+test on every Strawberry Perl smoker this way. Check such a block with the
+cache set to `[]` (none found) before the test file loads, which is what a
+Windows smoker without Python has:
+
+    echo 'package NoPython; use Matplotlib::Simple; $Matplotlib::Simple::Matplotlib::python_command = []; 1;' > /path/NoPython.pm
+    PERL5OPT="-I/path -MNoPython" prove -Ilib t/
+
+The gnuplot and ggplot2 engines name their program without a search, so a
+stand-in for theirs needs nothing more.
 
 ### A matplotlib gate is a version gate
 
@@ -351,9 +380,14 @@ the other engines are loaded when a figure first asks for one.
   but Perl.
 - `t/20.review.fixes.0.3342.t`, `t/21.review.fixes.0.3343.t` — one block per
   fix of 0.3343 and of 0.3344, in the form of `t/12.review.fixes.0.319.t`.
-  `t/21` runs nothing but Perl.
+  `t/21` runs nothing but Perl. From `t/20` on, a file is named for the
+  release that was reviewed, and holds the fixes of the release after it.
 - `t/22.review.fixes.0.3344.t` — one block per fix of 0.3345, in the same
   form; nothing but Perl.
+- `t/23.review.fixes.0.3345.t` — one block per fix of 0.3346 and 0.3347, from two
+  reviews of 0.3345, in the same form. What it checks of each script, and through a stand-in for
+  `run_script`, runs on nothing but Perl; each block then renders, gated on
+  its engine as `t/17`, `t/18` and `t/20` gate.
 - `t/utf8.mojibake.t` — labels arriving as raw utf8 bytes rather than wide
   characters.
 - `Matplotlib-Simple-$VERSION/` and the matching `.tar.gz` — the snapshot of
@@ -368,8 +402,9 @@ the other engines are loaded when a figure first asks for one.
 
     prove -Ilib t/
 
-The full suite is 2122 tests in about 125 seconds on a machine with python3,
-matplotlib, gnuplot and R with ggplot2. `perl Makefile.PL && make test` also
+The full suite is 2726 tests in about 50 seconds under `prove -j4` on a
+machine with python3, matplotlib, gnuplot and R with ggplot2 (measured
+2026-11-28). `perl Makefile.PL && make test` also
 works.
 
 ## Releasing

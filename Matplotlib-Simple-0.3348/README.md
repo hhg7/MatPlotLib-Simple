@@ -475,7 +475,9 @@ saying so:
 
 namely a horizontal `boxplot` or `hist` in gnuplot, a horizontal `violin` with
 `whiskers` in gnuplot, a hist whose `bins` are edges of different widths in
-gnuplot, and, in ggplot2, a `bar`, `boxplot` or `violin` overlaid with a type
+gnuplot, a `boxplot` set of fewer than 4 values with `showfliers => 0` in
+gnuplot (whose boxplot draws such a set as its points alone, with no box),
+and, in ggplot2, a `bar`, `boxplot` or `violin` overlaid with a type
 whose positions are numbers, since native ggplot2 puts their keys on a category
 axis.  `style` too belongs to the whole figure, and is refused inside a
 subplot.
@@ -775,6 +777,30 @@ two-element array giving asymmetric `[ lower, upper ]` errors:
     	log           => 'True',
     	ylabel        => '# of Nuclear Warheads',
     );
+
+Each of those is drawn alike on every series of a grouped bar plot.  To give
+each series its own errors, give a hash shaped like `data`: for a hash of
+hashes, each key's errors are a hash keyed by the series (the inner keys); for
+a hash of arrays, an array of one error per series, in the order of the data
+arrays.  Each error is one number or a `[ lower, upper ]` pair, and every key
+must give one for every series that has a bar there:
+
+    bar(
+    	output_file => '/tmp/grouped.errors.svg',
+    	data        => {
+    		North => { 2024 => 12, 2025 => 15 },
+    		South => { 2024 => 9,  2025 => 11 },
+    	},
+    	yerr        => {
+    		North => { 2024 => 1.5, 2025 => [ 1, 3 ] },
+    		South => { 2024 => 0.5, 2025 => 2 },
+    	},
+    );
+
+For a hash of arrays, `yerr => { North => [ 1.5, [ 1, 3 ] ], ... }`.  With two
+series, an array of two numbers there is one error per series, not a
+`[ lower, upper ]` pair.  Only the matplotlib engine draws error bars on a
+grouped plot; gnuplot and ggplot2 refuse them by name.
 
 ### Options
 
@@ -1395,7 +1421,7 @@ labels.  Use `key_order` to say which is which rather than relying on the sort:
 
 | Option | Description | Example |
 | -------- | ------- | ------- 
-| cb_logscale | colorbar log scale `from matplotlib.colors import LogNorm` | default 0, any value > 0 enables |
+| cb_logscale | color the hexagons on a log scale (matplotlib's `LogNorm`): `'True'` or `'False'` (in any case), or a number, where 0 is off; anything else is refused | `cb_logscale => 1`, default off |
 | cblabel | the label on the colorbar, i.e. what the cell counts mean; `Density` if not given | `cblabel => 'observations'` |
 |cmap| The Colormap instance or registered colormap name used to map scalar data to colors | default `gist_rainbow` |
 |key_order|  define the keys in an order (an array reference)|`key_order => ['X-rays', 'Yak Butter'],`
